@@ -1,0 +1,655 @@
+================================================================================
+                         LAPORAN PROYEK APLIKASI
+                              LOCAL VAULT
+              Aplikasi Penyimpanan File Terenkripsi Multi-User
+================================================================================
+
+Dibuat pada    : 11 Februari 2026
+Versi Aplikasi : 1.0.0
+Bahasa Program : Python 3.13
+Framework UI   : PySide6 (Qt for Python)
+Database       : SQLite3
+
+================================================================================
+                        BAGIAN 1 - PENDAHULUAN
+================================================================================
+
+    LocalVault adalah aplikasi desktop yang berfungsi sebagai brankas digital
+    untuk menyimpan file secara aman. Aplikasi ini bekerja sepenuhnya secara
+    offline, artinya tidak membutuhkan koneksi internet sama sekali. Semua
+    data tersimpan di komputer pengguna sendiri.
+
+    Aplikasi ini mendukung banyak pengguna (multi-user). Setiap pengguna
+    memiliki akun sendiri dengan password masing-masing. File yang disimpan
+    oleh satu pengguna tidak bisa diakses oleh pengguna lain, karena setiap
+    file dienkripsi menggunakan kunci yang berbeda untuk setiap pengguna.
+
+    Enkripsi yang digunakan adalah AES-256, yaitu standar enkripsi yang
+    dipakai oleh pemerintah dan militer di seluruh dunia. Jadi file yang
+    tersimpan di dalam vault benar-benar aman dan tidak bisa dibuka tanpa
+    password yang benar.
+
+
+================================================================================
+                    BAGIAN 2 - RELASI DATABASE (SQLite)
+================================================================================
+
+    Aplikasi ini menggunakan database SQLite dengan nama file "localvault.db".
+    Di dalam database tersebut terdapat 3 buah tabel yang saling berhubungan.
+    Berikut penjelasan masing-masing tabel beserta relasinya.
+
+
+--- TABEL 1: users -----------------------------------------------------------
+
+    Tabel "users" menyimpan data semua pengguna yang terdaftar di aplikasi.
+    Ketika seseorang membuat akun baru di halaman Register, datanya akan
+    masuk ke tabel ini.
+
+    +----------------+----------+----------------------------------------------+
+    | Nama Kolom     | Tipe     | Keterangan                                   |
+    +----------------+----------+----------------------------------------------+
+    | id             | INTEGER  | Nomor unik pengguna (otomatis bertambah).    |
+    |                |          | Ini adalah PRIMARY KEY, artinya setiap       |
+    |                |          | pengguna punya nomor yang berbeda-beda.      |
+    +----------------+----------+----------------------------------------------+
+    | full_name      | TEXT     | Nama lengkap pengguna.                       |
+    |                |          | Contoh: "Budi Santoso"                       |
+    +----------------+----------+----------------------------------------------+
+    | nickname       | TEXT     | Nama panggilan / username untuk login.       |
+    |                |          | Bersifat UNIQUE, artinya tidak boleh ada     |
+    |                |          | dua pengguna dengan nickname yang sama.      |
+    |                |          | Contoh: "budi123"                            |
+    +----------------+----------+----------------------------------------------+
+    | password_hash  | TEXT     | Password yang sudah di-hash (diacak).        |
+    |                |          | Password asli TIDAK pernah disimpan.         |
+    |                |          | Yang disimpan adalah hasil enkripsi dari     |
+    |                |          | password menggunakan algoritma PBKDF2.       |
+    +----------------+----------+----------------------------------------------+
+    | recovery_hash  | TEXT     | Makanan favorit yang sudah di-hash.          |
+    |                |          | Digunakan untuk memulihkan password jika     |
+    |                |          | pengguna lupa password-nya.                  |
+    +----------------+----------+----------------------------------------------+
+    | created_at     | TIMESTAMP| Tanggal dan waktu akun dibuat.               |
+    |                |          | Diisi otomatis oleh sistem.                  |
+    +----------------+----------+----------------------------------------------+
+
+    Contoh isi tabel users:
+
+    +----+---------------+----------+---------------------+---------------------+
+    | id | full_name     | nickname | password_hash       | created_at          |
+    +----+---------------+----------+---------------------+---------------------+
+    | 1  | Budi Santoso  | budi123  | (hash terenkripsi)  | 2026-02-11 10:00:00 |
+    | 2  | Siti Aminah   | siti_a   | (hash terenkripsi)  | 2026-02-11 10:15:00 |
+    +----+---------------+----------+---------------------+---------------------+
+
+
+--- TABEL 2: vault_files ------------------------------------------------------
+
+    Tabel "vault_files" menyimpan informasi tentang file-file yang telah
+    dimasukkan ke dalam vault oleh pengguna. Perlu diingat bahwa tabel ini
+    hanya menyimpan INFORMASI tentang file (nama, ukuran, tipe), bukan
+    isi file-nya. Isi file yang sebenarnya disimpan di folder "vaults/"
+    dalam bentuk terenkripsi.
+
+    +----------------+----------+----------------------------------------------+
+    | Nama Kolom     | Tipe     | Keterangan                                   |
+    +----------------+----------+----------------------------------------------+
+    | id             | INTEGER  | Nomor unik file (otomatis bertambah).        |
+    |                |          | PRIMARY KEY dari tabel ini.                  |
+    +----------------+----------+----------------------------------------------+
+    | user_id        | INTEGER  | Nomor pengguna pemilik file ini.             |
+    |                |          | Ini adalah FOREIGN KEY yang menghubungkan    |
+    |                |          | tabel vault_files ke tabel users.            |
+    |                |          | Artinya: setiap file PASTI dimiliki oleh     |
+    |                |          | satu pengguna tertentu.                      |
+    +----------------+----------+----------------------------------------------+
+    | original_name  | TEXT     | Nama asli file sebelum dienkripsi.           |
+    |                |          | Contoh: "tugas_matematika.pdf"               |
+    +----------------+----------+----------------------------------------------+
+    | encrypted_path | TEXT     | Lokasi file terenkripsi di dalam folder      |
+    |                |          | vaults. File disimpan dengan nama acak       |
+    |                |          | supaya tidak bisa ditebak.                   |
+    |                |          | Contoh: "vaults/user_1/a7f3b2c9d1e4.enc"    |
+    +----------------+----------+----------------------------------------------+
+    | size           | INTEGER  | Ukuran file asli dalam satuan byte.          |
+    |                |          | Contoh: 1048576 (artinya 1 MB)              |
+    +----------------+----------+----------------------------------------------+
+    | file_type      | TEXT     | Jenis/ekstensi file.                         |
+    |                |          | Contoh: ".pdf", ".jpg", ".docx"              |
+    +----------------+----------+----------------------------------------------+
+    | created_at     | TIMESTAMP| Tanggal dan waktu file ditambahkan.          |
+    +----------------+----------+----------------------------------------------+
+
+    Contoh isi tabel vault_files:
+
+    +----+---------+---------------------+------------------------------+--------+
+    | id | user_id | original_name       | encrypted_path               | size   |
+    +----+---------+---------------------+------------------------------+--------+
+    | 1  | 1       | tugas_mtk.pdf       | vaults/user_1/a7f3b2...enc  | 204800 |
+    | 2  | 1       | foto_liburan.jpg    | vaults/user_1/c3d8e1...enc  | 512000 |
+    | 3  | 2       | catatan_siti.docx   | vaults/user_2/f9a1b7...enc  | 102400 |
+    +----+---------+---------------------+------------------------------+--------+
+
+    Dari contoh di atas terlihat bahwa user_id 1 (Budi) punya 2 file, dan
+    user_id 2 (Siti) punya 1 file. Masing-masing file tersimpan di folder
+    vault yang berbeda sesuai user-nya.
+
+
+--- TABEL 3: audit_logs ------------------------------------------------------
+
+    Tabel "audit_logs" berfungsi sebagai catatan aktivitas (log). Setiap kali
+    pengguna melakukan sesuatu (login, tambah file, hapus file, dan lain-lain),
+    aktivitas tersebut dicatat di tabel ini. Tujuannya adalah untuk keamanan,
+    supaya bisa dilacak siapa melakukan apa dan kapan.
+
+    +----------------+----------+----------------------------------------------+
+    | Nama Kolom     | Tipe     | Keterangan                                   |
+    +----------------+----------+----------------------------------------------+
+    | id             | INTEGER  | Nomor unik catatan (otomatis bertambah).     |
+    |                |          | PRIMARY KEY dari tabel ini.                  |
+    +----------------+----------+----------------------------------------------+
+    | user_id        | INTEGER  | Nomor pengguna yang melakukan aktivitas.     |
+    |                |          | FOREIGN KEY ke tabel users.                  |
+    +----------------+----------+----------------------------------------------+
+    | action         | TEXT     | Jenis aktivitas yang dilakukan.              |
+    |                |          | Contoh:                                      |
+    |                |          |   - "USER_REGISTERED" (mendaftar)            |
+    |                |          |   - "USER_LOGIN" (masuk/login)               |
+    |                |          |   - "FILE_ADDED" (menambah file)             |
+    |                |          |   - "FILE_EXPORTED" (mengekspor file)        |
+    |                |          |   - "FILE_DELETED" (menghapus file)          |
+    |                |          |   - "PASSWORD_RESET" (reset password)        |
+    +----------------+----------+----------------------------------------------+
+    | timestamp      | TIMESTAMP| Tanggal dan waktu aktivitas terjadi.         |
+    +----------------+----------+----------------------------------------------+
+
+    Contoh isi tabel audit_logs:
+
+    +----+---------+------------------+---------------------+
+    | id | user_id | action           | timestamp           |
+    +----+---------+------------------+---------------------+
+    | 1  | 1       | USER_REGISTERED  | 2026-02-11 10:00:00 |
+    | 2  | 1       | USER_LOGIN       | 2026-02-11 10:01:00 |
+    | 3  | 1       | FILE_ADDED       | 2026-02-11 10:05:00 |
+    | 4  | 2       | USER_REGISTERED  | 2026-02-11 10:15:00 |
+    +----+---------+------------------+---------------------+
+
+
+--- DIAGRAM RELASI ANTAR TABEL ------------------------------------------------
+
+    Berikut adalah hubungan (relasi) antar ketiga tabel:
+
+                         +----------------+
+                         |     users      |
+                         +----------------+
+                         | * id (PK)      |
+                         | full_name      |
+                         | nickname       |
+                         | password_hash  |
+                         | recovery_hash  |
+                         | created_at     |
+                         +-------+--------+
+                                 |
+                    SATU user bisa punya
+                    BANYAK file dan log
+                    (relasi ONE-TO-MANY)
+                                 |
+              +------------------+------------------+
+              |                                     |
+    +---------+----------+             +------------+---------+
+    |    vault_files     |             |     audit_logs       |
+    +--------------------+             +----------------------+
+    | * id (PK)          |             | * id (PK)            |
+    | user_id (FK) ------+             | user_id (FK) --------+
+    | original_name      |             | action               |
+    | encrypted_path     |             | timestamp            |
+    | size               |             +----------------------+
+    | file_type          |
+    | created_at         |
+    +--------------------+
+
+    Keterangan:
+    - PK = Primary Key (kunci utama, nomor unik untuk setiap baris)
+    - FK = Foreign Key (kunci asing, penghubung ke tabel lain)
+    - ONE-TO-MANY artinya: 1 user bisa punya banyak file dan banyak log,
+      tetapi 1 file hanya dimiliki oleh 1 user, dan 1 log hanya milik 1 user.
+    - ON DELETE CASCADE artinya: jika seorang user dihapus, maka semua file
+      dan semua log milik user tersebut juga ikut terhapus secara otomatis.
+
+
+================================================================================
+                     BAGIAN 3 - STRUKTUR PROGRAM
+================================================================================
+
+    Berikut adalah susunan folder dan file dalam proyek LocalVault beserta
+    penjelasan fungsi dari masing-masing bagian.
+
+
+--- STRUKTUR FOLDER ------------------------------------------------------------
+
+    project-apk/
+    |
+    |-- main.py                  <- File utama untuk menjalankan aplikasi
+    |-- requirements.txt         <- Daftar library yang dibutuhkan
+    |-- localvault.db            <- File database SQLite (dibuat otomatis)
+    |-- icon.ico                 <- Ikon aplikasi
+    |-- LocalVault.spec          <- Pengaturan untuk build ke file EXE
+    |-- build.bat                <- Script otomatis untuk build EXE
+    |-- run.bat                  <- Script untuk menjalankan aplikasi
+    |-- version_info.txt         <- Informasi versi untuk file EXE
+    |-- generate_icon.py         <- Script untuk membuat ikon aplikasi
+    |
+    |-- database/                <- Folder modul database
+    |   |-- __init__.py          <- Penanda bahwa folder ini adalah modul
+    |   |-- db_manager.py        <- Kode untuk semua operasi database
+    |
+    |-- crypto/                  <- Folder modul enkripsi
+    |   |-- __init__.py          <- Penanda bahwa folder ini adalah modul
+    |   |-- crypto_manager.py    <- Kode untuk semua operasi enkripsi
+    |
+    |-- vault/                   <- Folder modul pengelolaan vault
+    |   |-- __init__.py          <- Penanda bahwa folder ini adalah modul
+    |   |-- vault_manager.py     <- Kode untuk simpan, ekspor, hapus file
+    |
+    |-- ui/                      <- Folder modul tampilan (User Interface)
+    |   |-- __init__.py          <- Penanda bahwa folder ini adalah modul
+    |   |-- login.py             <- Tampilan halaman login
+    |   |-- register.py          <- Tampilan halaman pendaftaran
+    |   |-- main_window.py       <- Tampilan jendela utama + sidebar
+    |   |-- vault_view.py        <- Tampilan grid kartu file di vault
+    |   |-- styles.qss           <- File styling/tema gelap untuk tampilan
+    |
+    |-- utils/                   <- Folder modul fungsi bantuan
+    |   |-- __init__.py          <- Penanda bahwa folder ini adalah modul
+    |   |-- helpers.py           <- Fungsi-fungsi pembantu
+    |
+    |-- vaults/                  <- Folder penyimpanan file terenkripsi
+    |   |-- user_1/              <- Folder vault milik user dengan id 1
+    |   |-- user_2/              <- Folder vault milik user dengan id 2
+    |   |-- (dst...)
+    |
+    |-- dist/                    <- Folder hasil build (berisi file EXE)
+    |   |-- LocalVault/
+    |       |-- LocalVault.exe   <- File aplikasi yang sudah di-compile
+    |       |-- (file DLL pendukung lainnya)
+    |
+    |-- build/                   <- Folder sementara saat proses build
+
+
+================================================================================
+                BAGIAN 4 - PERAN MASING-MASING FILE
+================================================================================
+
+
+--- 1. main.py (File Utama) ---------------------------------------------------
+
+    File ini adalah titik awal dari seluruh aplikasi. Ketika kita menjalankan
+    program, file inilah yang pertama kali dieksekusi. Tugasnya adalah:
+
+    a. Membuat aplikasi PySide6 (framework untuk tampilan desktop).
+    b. Menghubungkan ke database dengan membuat objek DatabaseManager.
+    c. Memuat tema gelap dari file styles.qss.
+    d. Membuat halaman login dan halaman register.
+    e. Mengatur perpindahan antar halaman (dari login ke register, dari
+       login ke jendela utama, dan sebagainya).
+
+    Cara kerjanya: main.py menggunakan QStackedWidget, yaitu semacam
+    tumpukan halaman. Halaman login dan register ditumpuk, lalu tinggal
+    dipilih mana yang mau ditampilkan. Ketika login berhasil, tumpukan
+    halaman ini disembunyikan dan jendela utama (MainWindow) ditampilkan.
+
+
+--- 2. database/db_manager.py (Pengelola Database) ----------------------------
+
+    File ini bertugas menangani semua operasi yang berhubungan dengan
+    database SQLite. Semua proses baca dan tulis data ke database dilakukan
+    melalui file ini. Fungsi-fungsi utamanya adalah:
+
+    a. init_database() - Membuat tabel-tabel di database jika belum ada.
+    b. create_user() - Mendaftarkan pengguna baru ke tabel users.
+    c. authenticate_user() - Memeriksa apakah nickname dan password yang
+       dimasukkan saat login itu benar.
+    d. verify_recovery() - Memeriksa apakah makanan favorit yang dimasukkan
+       saat pemulihan password itu benar.
+    e. update_password() - Mengubah password pengguna (untuk fitur reset).
+    f. add_vault_file() - Mencatat informasi file baru ke tabel vault_files.
+    g. get_vault_files() - Mengambil daftar semua file milik seorang user.
+    h. delete_vault_file() - Menghapus catatan file dari database.
+    i. add_audit_log() - Mencatat aktivitas pengguna ke tabel audit_logs.
+    j. get_user_stats() - Mengambil statistik pengguna (jumlah file, dll).
+
+    File ini juga menggunakan mode WAL (Write-Ahead Logging) pada SQLite
+    supaya database tidak terkunci ketika ada beberapa proses yang mengakses
+    database secara bersamaan.
+
+
+--- 3. crypto/crypto_manager.py (Pengelola Enkripsi) --------------------------
+
+    File ini berisi semua kode yang berhubungan dengan keamanan dan enkripsi.
+    Ia menggunakan library "cryptography" yang merupakan library standar
+    untuk enkripsi di Python. Fungsi-fungsi utamanya adalah:
+
+    a. hash_password() - Mengacak password menggunakan algoritma PBKDF2
+       dengan 600.000 iterasi. Password asli tidak pernah disimpan, yang
+       disimpan adalah hasil hash-nya. Setiap kali di-hash, digunakan
+       "salt" (data acak) yang berbeda supaya lebih aman.
+
+    b. verify_password() - Memeriksa apakah password yang dimasukkan saat
+       login cocok dengan hash yang tersimpan di database. Caranya adalah
+       mengambil salt dari hash yang tersimpan, lalu mengulang proses
+       hashing dengan salt yang sama, dan membandingkan hasilnya.
+
+    c. hash_recovery() - Sama seperti hash_password, tapi untuk makanan
+       favorit yang digunakan sebagai pertanyaan pemulihan password.
+
+    d. verify_recovery() - Memeriksa jawaban pemulihan password.
+
+    e. encrypt_file() - Mengenkripsi isi file menggunakan algoritma
+       AES-256-CBC. File asli diubah menjadi data acak yang tidak bisa
+       dibaca tanpa kunci yang benar.
+
+    f. decrypt_file() - Kebalikan dari encrypt_file. Mengembalikan file
+       terenkripsi ke bentuk aslinya menggunakan kunci yang sama.
+
+    g. get_encryption_key() - Membuat kunci enkripsi dari password pengguna.
+       Setiap pengguna punya kunci yang berbeda karena password-nya berbeda.
+
+
+--- 4. vault/vault_manager.py (Pengelola Vault) -------------------------------
+
+    File ini bertugas mengelola operasi file di dalam vault. Ia menjadi
+    penghubung antara database (untuk menyimpan informasi file) dan modul
+    enkripsi (untuk mengenkripsi/mendekripsi isi file). Fungsi utamanya:
+
+    a. add_file() - Menambahkan file ke vault. Prosesnya:
+       1) Membaca file asli dari komputer pengguna.
+       2) Mengenkripsi isi file menggunakan CryptoManager.
+       3) Menyimpan file terenkripsi ke folder vaults/user_X/.
+       4) Mencatat informasi file ke database (tabel vault_files).
+       5) Mencatat aktivitas ke audit_logs.
+
+    b. export_file() - Mengekspor file dari vault ke lokasi yang dipilih.
+       Prosesnya kebalikan dari add_file:
+       1) Membaca file terenkripsi dari folder vaults.
+       2) Mendekripsi isi file.
+       3) Menyimpan file asli ke lokasi yang dipilih pengguna.
+
+    c. delete_file() - Menghapus file dari vault. Yang dihapus adalah file
+       terenkripsi di folder vaults dan catatannya di database.
+
+    d. get_files() - Mengambil daftar semua file yang ada di vault pengguna.
+
+
+--- 5. ui/login.py (Halaman Login) --------------------------------------------
+
+    File ini menampilkan halaman login yang pertama kali dilihat pengguna
+    saat membuka aplikasi. Di halaman ini terdapat:
+
+    a. Kolom input nickname dan password.
+    b. Tombol "Masuk / Login" untuk masuk ke aplikasi.
+    c. Tombol "Lupa Password?" yang membuka dialog pemulihan password.
+       Di dialog tersebut, pengguna diminta memasukkan nickname, makanan
+       favorit, dan password baru.
+    d. Tombol "Buat Akun Baru" untuk pindah ke halaman pendaftaran.
+
+    Halaman ini dilengkapi dengan QScrollArea supaya tampilan tetap rapi
+    meskipun ukuran jendela diperkecil atau diperbesar (responsif).
+
+
+--- 6. ui/register.py (Halaman Pendaftaran) ------------------------------------
+
+    File ini menampilkan halaman untuk membuat akun baru. Di halaman ini
+    terdapat 5 kolom yang harus diisi:
+
+    a. Nama Lengkap
+    b. Nickname (harus unik, tidak boleh sama dengan pengguna lain)
+    c. Password (minimal 8 karakter)
+    d. Konfirmasi Password (harus sama dengan password)
+    e. Makanan Favorit (untuk pemulihan password jika lupa)
+
+    Setelah pengguna mengisi semua kolom dan menekan tombol "Daftar", data
+    akan diproses: password dan makanan favorit di-hash, lalu semua data
+    disimpan ke tabel users di database. Halaman ini juga responsif dengan
+    QScrollArea.
+
+
+--- 7. ui/main_window.py (Jendela Utama) --------------------------------------
+
+    File ini adalah tampilan utama setelah pengguna berhasil login. Jendela
+    ini terdiri dari dua bagian:
+
+    a. Sidebar (panel samping kiri) - Menampilkan informasi pengguna yang
+       sedang login (nama dan nickname), tombol navigasi (My Vault dan
+       Statistics), dan tombol logout.
+
+    b. Area konten (bagian kanan) - Menggunakan QStackedWidget untuk
+       menampilkan halaman vault atau halaman statistik, tergantung
+       tombol navigasi mana yang ditekan.
+
+    Jendela ini juga memiliki fitur auto-lock timer yang akan otomatis
+    mengunci aplikasi jika tidak digunakan dalam waktu tertentu.
+
+
+--- 8. ui/vault_view.py (Tampilan Vault) ---------------------------------------
+
+    File ini menampilkan isi vault dalam bentuk grid kartu (card grid).
+    Setiap file ditampilkan sebagai sebuah kartu yang berisi:
+
+    a. Ikon sesuai jenis file (dokumen, gambar, video, dll).
+    b. Nama file.
+    c. Ukuran file.
+    d. Tanggal file ditambahkan.
+
+    Di bagian atas terdapat:
+    a. Kolom pencarian untuk mencari file berdasarkan nama.
+    b. Tombol "Add File" untuk menambahkan file baru ke vault.
+    c. Tombol "Add Folder" untuk menambahkan seluruh isi folder.
+
+    Setiap kartu file bisa diklik kanan untuk menampilkan menu dengan
+    pilihan "Export" (keluarkan file) atau "Delete" (hapus file).
+
+
+--- 9. ui/styles.qss (File Tema/Styling) --------------------------------------
+
+    File ini berisi pengaturan tampilan visual untuk seluruh aplikasi.
+    Formatnya mirip dengan CSS di website, tapi khusus untuk Qt (framework
+    yang dipakai PySide6). File ini yang membuat tampilan aplikasi menjadi
+    gelap (dark theme) dengan warna aksen teal/hijau kebiruan.
+
+    Pengaturan yang ada di file ini meliputi:
+    a. Warna latar belakang (#1a1a1a - hitam gelap)
+    b. Warna teks (#e0e0e0 - putih lembut)
+    c. Warna aksen (#0d7377 - teal/hijau kebiruan)
+    d. Bentuk tombol (sudut membulat, efek hover)
+    e. Bentuk kolom input (border, padding, warna fokus)
+    f. Bentuk scrollbar, menu, tooltip, dan komponen lainnya
+
+
+--- 10. utils/helpers.py (Fungsi Pembantu) -------------------------------------
+
+    File ini berisi fungsi-fungsi kecil yang dipakai di berbagai tempat
+    dalam program. Fungsi-fungsi tersebut antara lain:
+
+    a. get_resource_path() - Mendapatkan lokasi file resource. Fungsi ini
+       penting supaya aplikasi bisa menemukan file styles.qss baik saat
+       dijalankan langsung dari Python maupun saat sudah di-compile jadi
+       file EXE.
+
+    b. format_file_size() - Mengubah ukuran file dari byte menjadi format
+       yang mudah dibaca. Contoh: 1048576 byte menjadi "1.00 MB".
+
+    c. format_datetime() - Mengubah format tanggal dari format database
+       menjadi format yang lebih mudah dibaca.
+
+    d. validate_password_strength() - Memeriksa apakah password yang
+       dimasukkan sudah cukup kuat (minimal 8 karakter).
+
+    e. get_app_info() - Mengembalikan informasi dasar aplikasi seperti
+       nama dan versi.
+
+    f. log_error() - Mencatat pesan error ke konsol untuk membantu
+       proses debugging (pencarian kesalahan).
+
+
+--- 11. File Pendukung Lainnya -------------------------------------------------
+
+    a. requirements.txt
+       Berisi daftar library Python yang dibutuhkan oleh aplikasi:
+       - PySide6 (untuk tampilan desktop)
+       - cryptography (untuk enkripsi)
+       - Pillow (untuk pemrosesan gambar)
+
+    b. LocalVault.spec
+       File konfigurasi untuk PyInstaller. PyInstaller adalah alat yang
+       digunakan untuk mengubah program Python menjadi file EXE yang bisa
+       dijalankan di komputer manapun tanpa perlu menginstall Python.
+
+    c. build.bat
+       Script otomatis untuk proses build (compile ke EXE). Pengguna
+       cukup klik dua kali file ini, dan proses build akan berjalan
+       secara otomatis dari awal sampai selesai.
+
+    d. run.bat
+       Script untuk menjalankan aplikasi langsung dari source code
+       (tanpa perlu compile ke EXE terlebih dahulu).
+
+    e. version_info.txt
+       Berisi informasi versi yang akan ditanamkan ke dalam file EXE.
+       Informasi ini bisa dilihat ketika klik kanan file EXE lalu pilih
+       Properties > Details. Ini juga membantu supaya file EXE tidak
+       dicurigai sebagai virus oleh Windows Defender.
+
+    f. icon.ico
+       File ikon aplikasi yang ditampilkan di taskbar, title bar, dan
+       juga pada file EXE hasil compile.
+
+    g. generate_icon.py
+       Script untuk membuat file icon.ico secara otomatis menggunakan
+       library Pillow. Ikon yang dihasilkan berbentuk perisai dengan
+       gembok, berwarna teal sesuai tema aplikasi.
+
+
+================================================================================
+                  BAGIAN 5 - ALUR KERJA APLIKASI
+================================================================================
+
+    Berikut adalah urutan kerja aplikasi dari awal sampai pengguna
+    menggunakan fitur-fitur vault:
+
+    1. MEMULAI APLIKASI
+       Pengguna membuka LocalVault.exe (atau menjalankan main.py).
+       Aplikasi membuat koneksi ke database dan menampilkan halaman login.
+
+    2. PENDAFTARAN (jika belum punya akun)
+       Pengguna mengklik "Buat Akun Baru", mengisi formulir pendaftaran,
+       lalu menekan "Daftar". Sistem akan:
+       - Meng-hash password dan makanan favorit
+       - Menyimpan data ke tabel users
+       - Membuat folder vault untuk pengguna baru
+       - Mencatat aktivitas di audit_logs
+
+    3. LOGIN
+       Pengguna memasukkan nickname dan password, lalu menekan "Masuk".
+       Sistem akan:
+       - Mencari nickname di tabel users
+       - Memverifikasi password dengan membandingkan hash
+       - Jika cocok, membuka jendela utama
+       - Mencatat aktivitas login di audit_logs
+
+    4. MENAMBAH FILE KE VAULT
+       Di jendela utama, pengguna menekan "Add File" dan memilih file.
+       Sistem akan:
+       - Membaca isi file asli
+       - Mengenkripsi isi file dengan AES-256
+       - Menyimpan file terenkripsi di folder vaults/user_X/
+       - Mencatat informasi file di tabel vault_files
+
+    5. MENGEKSPOR FILE DARI VAULT
+       Pengguna klik kanan pada kartu file, pilih "Export".
+       Sistem akan:
+       - Membaca file terenkripsi dari folder vaults
+       - Mendekripsi isi file kembali ke bentuk asli
+       - Menyimpan file asli ke lokasi yang dipilih pengguna
+
+    6. MENGHAPUS FILE
+       Pengguna klik kanan pada kartu file, pilih "Delete".
+       Sistem akan:
+       - Menghapus file terenkripsi dari folder vaults
+       - Menghapus catatan file dari tabel vault_files
+       - Mencatat aktivitas di audit_logs
+
+    7. PEMULIHAN PASSWORD (jika lupa)
+       Pengguna mengklik "Lupa Password?" di halaman login.
+       Sistem akan:
+       - Meminta nickname dan makanan favorit
+       - Memverifikasi jawaban dengan hash yang tersimpan
+       - Jika cocok, memperbolehkan pengguna membuat password baru
+
+
+================================================================================
+                     BAGIAN 6 - KEAMANAN APLIKASI
+================================================================================
+
+    Aplikasi LocalVault menerapkan beberapa lapisan keamanan:
+
+    1. PASSWORD HASHING (PBKDF2)
+       Password pengguna tidak pernah disimpan dalam bentuk asli. Password
+       di-hash menggunakan algoritma PBKDF2 dengan 600.000 iterasi dan
+       salt acak sepanjang 32 byte. Ini artinya meskipun seseorang berhasil
+       membuka file database, mereka tetap tidak bisa mengetahui password
+       asli pengguna.
+
+    2. ENKRIPSI FILE (AES-256-CBC)
+       Setiap file yang disimpan ke vault dienkripsi menggunakan AES-256-CBC.
+       AES-256 adalah standar enkripsi yang digunakan oleh pemerintah Amerika
+       Serikat untuk melindungi dokumen rahasia. Kunci enkripsi dibuat dari
+       password pengguna, sehingga setiap pengguna memiliki kunci yang
+       berbeda.
+
+    3. ISOLASI DATA ANTAR PENGGUNA
+       Setiap pengguna memiliki folder vault sendiri (vaults/user_1/,
+       vaults/user_2/, dan seterusnya). File satu pengguna tidak bisa
+       didekripsi oleh pengguna lain karena kunci enkripsinya berbeda.
+
+    4. AUDIT LOG
+       Semua aktivitas dicatat di tabel audit_logs. Ini membantu untuk
+       melacak jika ada aktivitas yang mencurigakan.
+
+    5. 100% OFFLINE
+       Aplikasi tidak pernah terhubung ke internet. Semua data tersimpan
+       di komputer pengguna sendiri. Tidak ada risiko kebocoran data
+       melalui jaringan.
+
+
+================================================================================
+                          BAGIAN 7 - TEKNOLOGI
+================================================================================
+
+    +---------------------+----------------------------------------------------+
+    | Teknologi           | Keterangan                                         |
+    +---------------------+----------------------------------------------------+
+    | Python 3.13         | Bahasa pemrograman utama yang digunakan.           |
+    +---------------------+----------------------------------------------------+
+    | PySide6 (Qt)        | Framework untuk membuat tampilan desktop. PySide6  |
+    |                     | adalah versi Python dari Qt, framework GUI yang    |
+    |                     | dipakai oleh banyak aplikasi profesional.          |
+    +---------------------+----------------------------------------------------+
+    | SQLite3             | Database ringan yang tersimpan dalam satu file.    |
+    |                     | Tidak perlu install server database terpisah.      |
+    +---------------------+----------------------------------------------------+
+    | cryptography        | Library Python untuk operasi kriptografi seperti   |
+    |                     | enkripsi AES-256 dan hashing PBKDF2.              |
+    +---------------------+----------------------------------------------------+
+    | Pillow              | Library Python untuk pemrosesan gambar. Digunakan  |
+    |                     | untuk membuat ikon aplikasi.                       |
+    +---------------------+----------------------------------------------------+
+    | PyInstaller         | Alat untuk mengubah program Python menjadi file    |
+    |                     | EXE yang bisa dijalankan tanpa install Python.     |
+    +---------------------+----------------------------------------------------+
+
+
+================================================================================
+
+                           --- AKHIR LAPORAN ---
+
+================================================================================
